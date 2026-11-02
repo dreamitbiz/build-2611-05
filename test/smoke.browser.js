@@ -13,6 +13,19 @@ var srv = http.createServer(function (q, s) {
 });
 var passed = 0, failed = 0;
 function ok(c, label, d) { if (c) passed++; else { failed++; console.log('  X ' + label + (d != null ? '  ' + d : '')); } }
+// 가로 넘침 픽셀과 범인 요소. overflow-x 가 auto/scroll 인 상자 안쪽은 의도된 내부 스크롤이라 뺀다.
+function overflow(pg) {
+  return pg.evaluate(function () {
+    var W = document.documentElement.clientWidth, who = [];
+    document.querySelectorAll('body *').forEach(function (e) {
+      var b = e.getBoundingClientRect(); if (!b.width || b.right <= W + 0.5) return;
+      for (var p = e.parentElement; p; p = p.parentElement) { var ox = getComputedStyle(p).overflowX; if (ox === 'auto' || ox === 'scroll' || ox === 'hidden') return; }
+      var cls = typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).join('.') : '';
+      who.push(e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + cls + '(' + Math.round(b.right - W) + 'px)');
+    });
+    return { px: document.documentElement.scrollWidth - W, who: who.slice(0, 8) };
+  });
+}
 srv.listen(0, async function () {
   var base = 'http://127.0.0.1:' + srv.address().port + '/';
   var br = await chromium.launch(); var pg = await br.newPage({ viewport: { width: 1280, height: 900 } });
@@ -54,8 +67,12 @@ srv.listen(0, async function () {
     ok(await pg.isDisabled('#btn-report'), '후보를 바꾸면 다시 확인해야 한다');
     // 좁은 화면 가로 넘침
     await pg.setViewportSize({ width: 360, height: 800 });
-    var over = await pg.evaluate(function () { return document.documentElement.scrollWidth - document.documentElement.clientWidth; });
-    ok(over <= 0, '360px 가로 넘침 없음', over);
+    var o1 = await overflow(pg);
+    ok(o1.px <= 0, '360px 가로 넘침 없음', o1.px + 'px · ' + o1.who.join(', '));
+    // CI(우분투)는 글꼴이 맥보다 넓다. 넓은 글꼴을 흉내 내 한 번 더 잰다.
+    await pg.addStyleTag({ content: '*{font-family:Verdana,"DejaVu Sans",sans-serif !important; letter-spacing:.04em !important}' });
+    var o2 = await overflow(pg);
+    ok(o2.px <= 0, '360px 넓은 글꼴에서도 가로 넘침 없음', o2.px + 'px · ' + o2.who.join(', '));
     await pg.goto(base + 'guide.html');
     ok(/회전수 구간/.test(await pg.textContent('main')), '사용법 페이지');
   } catch (e) { failed++; console.log('  X 예외: ' + e.message); }
